@@ -158,6 +158,7 @@
       <tr><td>입 벌림 jawOpen (0~1)</td><td id="v_jaw">-</td></tr>
       <tr><td>최근 60초 눈 감김 비율</td><td id="v_perclos">-</td></tr>
       <tr><td>분석 간격 (ms)</td><td id="v_dt">-</td></tr>
+      <tr><td>영상 회전 (도)</td><td id="v_rot">-</td></tr>
       <tr><td>기준 자세 대비 좌우 편차 (도)</td><td id="v_dyaw">-</td></tr>
       <tr><td>기준 자세 대비 상하 편차 (도)</td><td id="v_dpitch">-</td></tr>
     </table>
@@ -382,6 +383,7 @@ function showValues(f, dt) {
   set("v_jaw", f.face_found ? f.jaw.toFixed(2) : "-");
   set("v_perclos", judge.perclos === null ? "- (10초 이상 필요)" : (judge.perclos * 100).toFixed(0) + "%");
   set("v_dt", dt.toFixed(0));
+  set("v_rot", String(rotation));
   set("v_dyaw", judge.calibrated ? judge.dyaw.toFixed(1) : "-");
   set("v_dpitch", judge.calibrated ? judge.dpitch.toFixed(1) : "-");
 }
@@ -418,6 +420,41 @@ function showSignals(state, faceFound) {
   $("state").textContent = "현재 상태: " + STATES[state][0];
 }
 
+// --- 폰을 가로로 세운 경우 (화면 회전 잠금) --------------------------------
+// 화면이 세로로 잠겨 있으면 카메라 영상이 90° 누운 채로 들어와 얼굴을 못 찾는다 (12/4 폰 테스트에서 발견).
+// 얼굴이 1초 넘게 안 보이면 영상을 90°·270° 돌려서도 찾아 보고, 찾은 방향을 계속 쓴다.
+// 얼굴을 똑바로 세운 뒤 분석하므로 고개 각도·시선 값의 의미는 세로일 때와 같다 (판정 규칙은 그대로).
+const ROTATIONS = [0, 90, 270];
+const ROTATE_AFTER_LOST = 5;   // 얼굴이 이만큼(0.2초 × 5 = 1초) 연속으로 안 보이면 다른 방향을 시도
+const rotCanvas = document.createElement("canvas");
+const rotCtx = rotCanvas.getContext("2d");
+let rotation = 0, lostFrames = 0, tryIndex = 0;
+
+function frameFor(rot) {
+  if (rot === 0) return video;
+  const w = video.videoWidth, h = video.videoHeight;
+  rotCanvas.width = h; rotCanvas.height = w;   // 90°·270° 회전이면 가로세로가 바뀐다
+  rotCanvas.dataset.rot = String(rot);         // (테스트용 표시)
+  rotCtx.setTransform(1, 0, 0, 1, 0, 0);
+  rotCtx.translate(h / 2, w / 2);
+  rotCtx.rotate(rot * Math.PI / 180);
+  rotCtx.drawImage(video, -w / 2, -h / 2);
+  return rotCanvas;
+}
+
+// 지금 방향으로 분석하고, 얼굴이 계속 안 보이면 다른 방향 하나를 더 시도한다 (한 번에 하나씩: 폰 부담을 줄이려고)
+function detectAnyRotation(now) {
+  const result = landmarker.detectForVideo(frameFor(rotation), now);
+  if (result.faceLandmarks && result.faceLandmarks.length) { lostFrames = 0; return result; }
+  lostFrames += 1;
+  if (lostFrames < ROTATE_AFTER_LOST) return result;
+  const others = ROTATIONS.filter(r => r !== rotation);
+  const candidate = others[tryIndex++ % others.length];
+  const alt = landmarker.detectForVideo(frameFor(candidate), now + 0.5);   // 시각은 계속 늘어나야 한다
+  if (alt.faceLandmarks && alt.faceLandmarks.length) { rotation = candidate; lostFrames = 0; return alt; }
+  return result;
+}
+
 // --- 반복: 0.2초마다 한 번 분석 --------------------------------------------
 function loop(now) {
   if (stage !== "running") return;
@@ -426,7 +463,7 @@ function loop(now) {
     const dt = lastTime ? now - lastTime : 0;
     lastTime = now;
     try {
-      const features = analyze(landmarker.detectForVideo(video, now));
+      const features = analyze(detectAnyRotation(now));
       const t = now / 1000;
       // 판정: Python의 FrameFeatures 이름(eye_closed, gaze_h, gaze_up, jaw_open)에 맞춰 넘긴다
       const state = judge.update({
@@ -509,6 +546,7 @@ $("startBtn").addEventListener("click", async () => {
   $("sigFace").querySelector("b").textContent = "-";
   showScore(null);
   lastTime = 0;
+  rotation = 0; lostFrames = 0; tryIndex = 0;
   statusEl.textContent = "";
   setStage("running");
   keepScreenOn();
