@@ -343,7 +343,14 @@ document.addEventListener("visibilitychange", () => {
 function headAngles(matrix) {
   // 4x4 변환 행렬. data는 열 우선(column-major)이라 세 번째 열 = data[8], data[9], data[10]
   const d = matrix.data;
-  const fx = d[8], fy = d[9], fz = d[10];
+  let fx = d[8], fy = d[9];
+  const fz = d[10];
+  // 영상이 90°·180° 돌아가 들어온 경우(폰을 가로로 세움 등): 얼굴의 '위쪽' 방향(2번째 열 d[4], d[5])으로
+  // 영상의 회전을 90° 단위로 구해 되돌린다. 그대로 두면 고개 숙임이 좌우 돌림으로 읽힌다 (12/4 폰 테스트).
+  // 똑바로 선 영상에서는 회전이 0°라 값이 바뀌지 않는다. (focus_judge.py의 matrix_to_yaw_pitch와 같음)
+  const roll = Math.atan2(d[4], d[5]) * 180 / Math.PI;
+  const q = (Math.PI / 2) * Math.round(roll / 90);
+  [fx, fy] = [fx * Math.cos(q) - fy * Math.sin(q), fx * Math.sin(q) + fy * Math.cos(q)];
   const toDeg = r => r * 180 / Math.PI;
   const yaw = toDeg(Math.atan2(fx, Math.abs(fz)));
   const pitch = toDeg(Math.asin(Math.max(-1, Math.min(1, fy))));
