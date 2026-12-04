@@ -177,3 +177,32 @@ export function categoryName(key) {
   const label = CATEGORIES[key];
   return label ? label.split(" (")[0] : "";
 }
+
+// --- 홈 대시보드·집중도 달력용 날짜별 집계 [14주차 UI 개선] ----------------------
+// 판정·점수 계산과는 관계없고, 저장된 기록을 날짜별로 모아 화면에 보여 주기만 한다.
+export function dayKey(date) { return formatDateTime(date).slice(0, 10); }
+
+// 기록들 → { "YYYY-MM-DD": { seconds, count, score } }  (score = AI 점수를 측정 시간으로 가중 평균, 없으면 null)
+export function dailyStats(rows) {
+  const days = {};
+  for (const r of rows) {
+    const key = String(r["시작 시각"] || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+    const sec = Math.max(0, Number(r["경과 시간(초)"]) || 0);
+    const d = days[key] || (days[key] = { seconds: 0, count: 0, scoreSum: 0, scoreSec: 0 });
+    d.seconds += sec; d.count += 1;
+    const ai = r["AI 점수(0~100)"];
+    if (ai !== "" && ai !== null && ai !== undefined && !Number.isNaN(Number(ai))) { d.scoreSum += Number(ai) * sec; d.scoreSec += sec; }
+  }
+  for (const d of Object.values(days)) d.score = d.scoreSec > 0 ? d.scoreSum / d.scoreSec : null;
+  return days;
+}
+
+// 연속 학습 일수: 오늘(오늘 기록이 없으면 어제)부터 거꾸로 기록이 있는 날이 몇 일 이어지는지
+export function streakDays(days, today = new Date()) {
+  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (!days[dayKey(d)]) d.setDate(d.getDate() - 1);
+  let n = 0;
+  while (days[dayKey(d)]) { n += 1; d.setDate(d.getDate() - 1); }
+  return n;
+}
